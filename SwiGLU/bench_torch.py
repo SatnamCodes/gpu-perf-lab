@@ -17,7 +17,7 @@ def time_ms(fn , warmup = 20 , iters = 100):
     return start.elapsed_time(stop)/iters
 
 def main():
-    assert torch.cuda.is_available, "needs a CUDA GPU"
+    assert torch.cuda.is_available(), "needs a CUDA GPU"
     variants  = {"torch_eager":swiglu}
     try:
         variants["torch_compile"] = torch.compile(swiglu)
