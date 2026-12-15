@@ -1,0 +1,77 @@
+@@ -25,19 +25,24 @@
+ __global__ void swiglu_kernel(
+-    const float * A,
+-    const float* B,
++    const float * __restrict__ A,
++    const float* __restrict__ B,
+-    float* Y,
++    float* __restrict__ Y,
+     int N
+ )
+ {
+     int tid = blockIdx.x * blockDim.x + threadIdx.x; //calculating threadID
+-    int i = tid*4; // Each thread calculates 4 elements
++    int stride = gridDim.x * blockDim.x;
+ 
+-    if(i < N){
++    // grid-stride: thread tid covers group tid*4, then jumps by the whole
++    // grid's width and covers another group -- correct for ANY grid size,
++    // not just one sized to exactly cover N.
++    for (int i = tid * 4; i < N; i += stride * 4) {
+         if(i+3 < N){
+             float4 a = *reinterpret_cast<const float4*>(&A[i]);
+@@ -56,15 +61,16 @@
+             }
+         }
+     }
+ }
+ 
+-__global__ void swiglu_kernel_scalar(cosnt float* __restrict__ A, const float* __restrict__ B ,float* __restrict__ Y, int N){
+-    {
++__global__ void swiglu_kernel_scalar(const float* __restrict__ A, const float* __restrict__ B, float* __restrict__ Y, int N){
+     int tid = blockIdx.x * blockDim.x + threadIdx.x;
+     int stride = gridDim.x * blockDim.x;
+     for (int i = tid; i < N; i += stride) {
+         Y[i] = A[i] * silu(B[i]);
+     }
+ }
+-}
+-void launch_swiglu(
++
++static bool is_aligned16(const void* p) {
++    return (reinterpret_cast<uintptr_t>(p) & 0xF) == 0;
++}
++
++cudaError_t launch_swiglu(
+     const float* A,
+     const float* B,
+     float* Y,
+     int N
+ ){
+-    //Number of threads in each block
+-    int threads = 256;
+-    int blocks  = (N+4 * threads-1)/(4*threads);
+-
+-    //launch the kernel
+-    swiglu_kernel<<<blocks,threads>>>(A,B,Y,N);
+-    CUDA_CHECK(cudaGetLastError());
++    if (N <= 0) return cudaSuccess;
++
++    // float4 reinterpret_cast is only well-defined on 16-byte-aligned
++    // pointers -- fall back to the always-safe scalar kernel otherwise.
++    if (!(is_aligned16(A) && is_aligned16(B) && is_aligned16(Y))) {
++        int min_grid, threads;
++        cudaOccupancyMaxPotentialBlockSize(&min_grid, &threads, swiglu_kernel_scalar, 0, 0);
++        int blocks = std::max(1, std::min(min_grid, (N + threads - 1) / threads));
++        swiglu_kernel_scalar<<<blocks, threads>>>(A, B, Y, N);
++        return cudaGetLastError();
++    }
++
++    int n_groups = (N + 3) / 4;
++    int min_grid, threads;
++    cudaOccupancyMaxPotentialBlockSize(&min_grid, &threads, swiglu_kernel, 0, 0);
++    int blocks = std::max(1, std::min(min_grid, (n_groups + threads - 1) / threads));
++
++    swiglu_kernel<<<blocks,threads>>>(A,B,Y,N);
++    return cudaGetLastError();
+ }
