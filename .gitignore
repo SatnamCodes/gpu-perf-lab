@@ -4,3 +4,17 @@
 *.ptx
 *.cubin
 *.fatbin
+
+# Compiled binaries / objects
+*.o
+*.so
+*.out
+SwiGLU/Swiglu
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Scratch
+diff_*.txt

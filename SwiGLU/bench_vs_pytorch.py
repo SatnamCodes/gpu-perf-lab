@@ -20,6 +20,12 @@ def main():
     assert torch.cuda.is_available(), "needs a CUDA GPU"
     variants  = {"torch_eager":swiglu}
     try:
+        from swiglu_ext import swiglu_forward
+        # kernel computes A * silu(B): A=up, B=gate
+        variants["custom_cuda"] = lambda gate, up: swiglu_forward(up, gate)
+    except Exception as e:
+        print(f"custom kernel unavailable : {e}", file=sys.stderr)
+    try:
         variants["torch_compile"] = torch.compile(swiglu)
     except Exception as e:
         print(f"torch.compile unavailable : {e}",file=sys.stderr)
@@ -31,9 +37,11 @@ def main():
         n=1<<p
         gate = torch.randn(n,device="cuda")
         up = torch.randn(n,device="cuda")
+        ref = swiglu(gate, up)
         for name , fn in variants.items():
+            torch.testing.assert_close(fn(gate, up), ref, rtol=1e-5, atol=1e-5)
             ms = time_ms(lambda: fn(gate,up))
-            gbps = 3.9*n*4/(ms*1e6)
+            gbps = 3*n*4/(ms*1e6)
             print(f"{name} , {n} , {ms:.6f} , {gbps: .2f}")
         del gate,up 
         torch.cuda.empty_cache()
